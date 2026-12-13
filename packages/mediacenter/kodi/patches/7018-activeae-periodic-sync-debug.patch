@@ -1,0 +1,69 @@
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.h b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.h
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.h
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.h
+@@ -14,6 +14,7 @@
+ #include "threads/Event.h"
+ 
+ #include <atomic>
++#include <chrono>
+ #include <deque>
+ 
+ namespace ActiveAE
+@@ -256,6 +257,7 @@ protected:
+   CSyncError m_syncError;
+   double m_lastSyncError;
+   CAESyncInfo::AESyncState m_syncState;
++  std::chrono::steady_clock::time_point m_lastSyncLog{};
+   // Whether late audio was left to the player's clock and no error was averaged since
+   bool m_lateStartHandedOver{false};
+ };
+diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+--- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
++++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
+@@ -45,7 +45,25 @@
+   return std::min(delay, CEILING);
+ }
+ 
++const char* SyncStateName(CAESyncInfo::AESyncState state)
++{
++  switch (state)
++  {
++    case CAESyncInfo::SYNC_OFF:
++      return "off";
++    case CAESyncInfo::SYNC_INSYNC:
++      return "in-sync";
++    case CAESyncInfo::SYNC_START:
++      return "start";
++    case CAESyncInfo::SYNC_MUTE:
++      return "mute";
++    case CAESyncInfo::SYNC_ADJUST:
++      return "adjust";
++  }
++  return "unknown";
++}
++
+ bool IsDefaultDevice(const AESinkDevice& device)
+ {
+   return StringUtils::EqualsNoCase(device.name, "default");
+ }
+@@ -2598,5 +2598,19 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
+                                           ? 100ms
+                                           : stream->GetErrorInterval();
+   bool newerror = stream->m_syncError.Get(error, timeout);
++  if (newerror)
++  {
++    const auto now = std::chrono::steady_clock::now();
++    if (stream->m_lastSyncLog == std::chrono::steady_clock::time_point{} ||
++        now - stream->m_lastSyncLog >= 2min)
++    {
++      CLog::Log(LOGDEBUG,
++                "ActiveAE::SyncStream - periodic sync measurement: stream {}, average error "
++                "{:.3f} ms, state {}, passthrough {}",
++                stream->m_id, error, SyncStateName(stream->m_syncState),
++                m_mode == MODE_RAW ? "yes" : "no");
++      stream->m_lastSyncLog = now;
++    }
++  }
+ 
+   if (newerror && stream->m_lateStartHandedOver)
+   {
