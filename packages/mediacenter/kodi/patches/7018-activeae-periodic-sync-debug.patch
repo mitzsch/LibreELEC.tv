@@ -14,13 +14,13 @@ diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAEStream.h b/xbmc/cor
    double m_lastSyncError;
    CAESyncInfo::AESyncState m_syncState;
 +  std::chrono::steady_clock::time_point m_lastSyncLog{};
-   // Whether late audio was left to the player's clock and no error was averaged since
-   bool m_lateStartHandedOver{false};
+   // Whether the start error was left to the player's clock and no error was averaged since
+   bool m_startHandedOver{false};
  };
 diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
 --- a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
 +++ b/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp
-@@ -45,7 +45,25 @@
+@@ -59,7 +59,25 @@ constexpr double MAX_LATE_START_MS = 500.0; // late start of audio left to the player's clock
    return std::min(delay, CEILING);
  }
  
@@ -46,7 +46,8 @@ diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp b/xbmc/cores/A
  {
    return StringUtils::EqualsNoCase(device.name, "default");
  }
-@@ -2598,5 +2598,19 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
+@@ -2598,6 +2598,20 @@ CSampleBuffer* CActiveAE::SyncStream(CActiveAEStream *stream)
+   std::chrono::milliseconds timeout = (stream->m_syncState != CAESyncInfo::AESyncState::SYNC_INSYNC)
                                            ? 100ms
                                            : stream->GetErrorInterval();
    bool newerror = stream->m_syncError.Get(error, timeout);
@@ -65,5 +66,4 @@ diff --git a/xbmc/cores/AudioEngine/Engines/ActiveAE/ActiveAE.cpp b/xbmc/cores/A
 +    }
 +  }
  
-   if (newerror && stream->m_lateStartHandedOver)
-   {
+   if (newerror && stream->m_startHandedOver)
