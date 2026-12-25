@@ -3,8 +3,8 @@
 # Copyright (C) 2017-present Team LibreELEC (https://libreelec.tv)
 
 PKG_NAME="kodi"
-PKG_VERSION="4c614489bb7ca6ac0bce113b105bd617c8e0810f"
-PKG_SHA256="7b72422b3fdf6299974654fe4a23668ea22b4bfe1431c062019e6394fb91a299"
+PKG_VERSION="6f3170b16c97ed2c5c25a515206b203ae2ad5c79"
+PKG_SHA256="12cfbc208d6041304e9ea332faf4daba78d6e7336339674e2b71bcd4eaa47d7c"
 PKG_LICENSE="GPL-2.0-or-later"
 PKG_SITE="http://www.kodi.tv"
 PKG_URL="https://github.com/xbmc/xbmc/archive/${PKG_VERSION}.tar.gz"
@@ -226,6 +226,14 @@ configure_package() {
     KODI_VAAPI="-DENABLE_VAAPI=OFF"
   fi
 
+  if listcontains "${GRAPHIC_DRIVERS}" "(nvidia|nvidia-ng)"; then
+    PKG_DEPENDS_TARGET+=" nv-codec-headers"
+    PKG_PATCH_DIRS+=" nvdec"
+    KODI_NVDEC="-DENABLE_NVDEC=ON"
+  else
+    KODI_NVDEC=""
+  fi
+
   if [ "${TARGET_ARCH}" = "x86_64" ]; then
     KODI_ARCH="-DWITH_CPU=${TARGET_ARCH}"
   else
@@ -280,6 +288,7 @@ configure_package() {
                          ${KODI_ARCH} \
                          ${KODI_NEON} \
                          ${KODI_VAAPI} \
+                         ${KODI_NVDEC} \
                          ${KODI_CEC} \
                          ${KODI_PLATFORM} \
                          ${KODI_SAMBA} \
