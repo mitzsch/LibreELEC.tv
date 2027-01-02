@@ -1,0 +1,94 @@
+drm/amd/display: add experimental HDMI audio DTO0 trim (audio_dto_trim)
+
+Add a module parameter that trims the HDMI audio wall clock by scaling
+the DTO0 module value. The DTO derives the 24 MHz wall clock (128*Fs)
+from the pixel clock as f_pixel * phase / module, and the driver sets
+module to the requested pixel clock. Because of that, trimming the
+pixel clock alone does not change the audio rate: the DTO compensates.
+This parameter allows trimming the audio rate on its own, e.g. to match
+it to the system clock for bitstream (passthrough) playback where
+userspace cannot resample.
+
+  echo -44 > /sys/module/amdgpu/parameters/audio_dto_trim   # then modeset
+  dmesg | grep audiodto
+
+Unit is 0.1 ppm, range +-1000. Positive = audio faster, negative =
+slower (same sign convention as a pixel clock trim). The value is read
+when the DTO is programmed, i.e. at the next modeset (e.g. refresh rate
+switch). Only the HDMI/DTO0 path is touched, DP/DTO1 is unchanged.
+Resolution is one module count: about 0.67 ppm at 1080p23.976 and
+0.34 ppm at 4K23.976; the log line shows the effective value.
+
+Based on drivers/gpu/drm/amd/display/dc/dce/dce_audio.c (torvalds/linux
+master, Dec 2026). Not upstream material as is.
+
+---
+--- a/drivers/gpu/drm/amd/display/dc/dce/dce_audio.c
++++ b/drivers/gpu/drm/amd/display/dc/dce/dce_audio.c
+@@ -23,6 +23,8 @@
+  *
+  */
+ 
++#include <linux/module.h>
++#include <linux/math64.h>
+ #include "reg_helper.h"
+ #include "dce_audio.h"
+ #include "dce/dce_11_0_d.h"
+@@ -1030,12 +1032,33 @@
+ * todo: wall clk related functionality probably belong to clock_src.
+ */
+ 
++/*
++ * Experimental: trim the HDMI audio wall clock (DTO0).
++ *
++ * DTO0 derives the 24 MHz audio wall clock (128 * Fs) from the CRTC pixel
++ * clock: f_wall = f_pixel * phase / module. Scaling "module" therefore
++ * shifts the real audio sample rate independently of the pixel clock.
++ *
++ * Unit: 0.1 ppm, range +-1000 (= +-100 ppm).
++ * Positive = audio faster, negative = audio slower.
++ * Applied at the next modeset (the DTO is only programmed then).
++ * Only the HDMI/DTO0 path is affected, DP (DTO1) is left alone.
++ */
++static int audio_dto_trim;
++module_param(audio_dto_trim, int, 0644);
++MODULE_PARM_DESC(audio_dto_trim,
++	"HDMI audio DTO0 trim in 0.1 ppm, +-1000, positive = faster (default 0)");
++
+ /* search pixel clock value for Azalia HDMI Audio */
+ static void get_azalia_clock_info_hdmi(
+ 	uint32_t crtc_pixel_clock_100hz,
+ 	uint32_t actual_pixel_clock_100Hz,
+ 	struct azalia_clock_info *azalia_clock_info)
+ {
++	int trim = clamp(READ_ONCE(audio_dto_trim), -1000, 1000);
++	uint32_t module = actual_pixel_clock_100Hz;
++	s64 delta = 0;
++
+ 	(void)crtc_pixel_clock_100hz;
+ 	/* audio_dto_phase= 24 * 10,000;
+ 	 *   24MHz in [100Hz] units */
+@@ -1044,8 +1067,21 @@
+ 
+ 	/* audio_dto_module = PCLKFrequency * 10,000;
+ 	 *  [khz] -> [100Hz] */
+-	azalia_clock_info->audio_dto_module =
+-			actual_pixel_clock_100Hz;
++	if (trim && module) {
++		/* delta = round(module * trim / 1e7), round half away from 0.
++		 * A larger module gives a slower audio clock, so subtract. */
++		s64 num = (s64)module * trim;
++
++		delta = div_s64(num + (num > 0 ? 5000000 : -5000000), 10000000);
++		module = (uint32_t)((s64)module - delta);
++	}
++	azalia_clock_info->audio_dto_module = module;
++
++	pr_info("amdgpu: audiodto: pclk %u module %u phase %u trim %d (x0.1ppm) effective %lld (x0.1ppm)\n",
++		actual_pixel_clock_100Hz, module,
++		azalia_clock_info->audio_dto_phase, trim,
++		actual_pixel_clock_100Hz ?
++			div_s64(delta * 10000000, (s64)actual_pixel_clock_100Hz) : 0LL);
+ }
+ 
+ static void get_azalia_clock_info_dp(
