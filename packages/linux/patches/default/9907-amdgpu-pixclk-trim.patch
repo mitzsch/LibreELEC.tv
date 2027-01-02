@@ -9,12 +9,13 @@
  
  #include <media/cec-notifier.h>
  
-@@ -871,6 +873,65 @@
+@@ -871,6 +873,68 @@
  }
  EXPORT_IF_KUNIT(adjust_colour_depth_from_display_info);
  
 +/*
-+ * Pixel clock refinement for exact 24/30/48/60/120 Hz (x 1000/1001) timings.
++ * Pixel clock refinement for the common video refresh rates, with separate
++ * trim values for x 1000/1001 rates and integer rates.
 + *
 + * The DRM mode only carries the pixel clock in whole kHz, which leaves a
 + * rounding error of a few ppm. Snap to the exact nominal clock (in 100 Hz
@@ -24,11 +25,11 @@
 + */
 +static int dm_pixclk_trim; /* in 0.1 ppm */
 +module_param_named(pixclk_trim, dm_pixclk_trim, int, 0644);
-+MODULE_PARM_DESC(pixclk_trim, "Pixel clock trim in 0.1 ppm for 24/30/48/60/120 Hz x 1000/1001 modes (default 0, range +-1000)");
++MODULE_PARM_DESC(pixclk_trim, "Pixel clock trim in 0.1 ppm for x 1000/1001 rates (23.976, 29.97, 59.94 Hz ...; default 0, range +-1000)");
 +
-+static int dm_pixclk_int;
-+module_param_named(pixclk_int, dm_pixclk_int, int, 0644);
-+MODULE_PARM_DESC(pixclk_int, "Also refine integer-rate modes (24.000/30/48/60/120 Hz) and apply the trim (default 0)");
++static int dm_pixclk_trim_int; /* in 0.1 ppm */
++module_param_named(pixclk_trim_int, dm_pixclk_trim_int, int, 0644);
++MODULE_PARM_DESC(pixclk_trim_int, "Pixel clock trim in 0.1 ppm for integer rates (24, 25, 50, 60 Hz ...; default 0, range +-1000)");
 +
 +static void dm_log_pixclk(const struct drm_display_mode *m, u32 out, int trim)
 +{
@@ -44,25 +45,27 @@
 +
 +static u32 dm_refine_pix_clk_100hz(const struct drm_display_mode *m)
 +{
-+	static const u16 fps[] = { 24, 30, 48, 60, 120 };
++	static const u16 fps[] = { 24, 25, 30, 48, 50, 60, 100, 120 };
 +	u64 total = (u64)m->crtc_htotal * m->crtc_vtotal;
-+	int trim = clamp(dm_pixclk_trim, -1000, 1000);
-+	int i, j;
++	int i, ntsc;
 +
 +	if (m->flags & (DRM_MODE_FLAG_INTERLACE | DRM_MODE_FLAG_DBLSCAN))
 +		return m->crtc_clock * 10;
 +
 +	for (i = 0; i < ARRAY_SIZE(fps); i++) {
-+		/* j = 0: x 1000/1001, j = 1: integer rate (only if enabled) */
-+		for (j = 0; j < (dm_pixclk_int ? 2 : 1); j++) {
++		/* ntsc = 0: integer rate, ntsc = 1: x 1000/1001 */
++		for (ntsc = 0; ntsc < 2; ntsc++) {
 +			u64 nom = total * fps[i];
++			int trim;
 +			u32 out;
 +
-+			if (!j)
++			if (ntsc)
 +				nom = div_u64(nom * 1000ULL, 1001);
 +			if (abs((s64)nom - (s64)m->crtc_clock * 1000) > 600)
 +				continue;
 +
++			trim = clamp(ntsc ? dm_pixclk_trim : dm_pixclk_trim_int,
++				     -1000, 1000);
 +			nom = mul_u64_u32_div(nom, 10000000 + trim, 10000000);
 +			out = div_u64(nom + 50, 100);
 +			dm_log_pixclk(m, out, trim);
@@ -75,7 +78,7 @@
  STATIC_IFN_KUNIT void fill_stream_properties_from_drm_display_mode(
  	struct dc_stream_state *stream,
  	const struct drm_display_mode *mode_in,
-@@ -964,7 +1025,7 @@
+@@ -964,7 +1028,7 @@
  		timing_out->v_addressable = mode_in->crtc_vdisplay;
  		timing_out->v_front_porch = mode_in->crtc_vsync_start - mode_in->crtc_vdisplay;
  		timing_out->v_sync_width = mode_in->crtc_vsync_end - mode_in->crtc_vsync_start;
